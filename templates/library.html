@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>paper3 — Library</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <style>
+    .search-bar {
+      display: flex; gap: 0.5rem; align-items: center;
+      padding: 0.75rem 1rem 0;
+    }
+    .search-bar input[type=search] {
+      flex: 1; padding: 0.5rem 0.7rem; font-size: 0.9rem;
+      border: 1px solid var(--border); border-radius: 6px;
+      background: var(--surface); color: var(--text);
+    }
+    #search-results { padding: 0.5rem 1rem 1rem; }
+    .search-paper {
+      border: 1px solid var(--border); border-radius: 6px;
+      margin-bottom: 0.75rem; background: var(--surface); overflow: hidden;
+    }
+    .search-paper > .sp-head {
+      display: flex; align-items: baseline; gap: 0.5rem;
+      padding: 0.6rem 0.8rem; border-bottom: 1px solid var(--border);
+    }
+    .search-paper .sp-head .sp-title { font-weight: 600; }
+    .search-paper .sp-head .sp-count { font-size: 0.78rem; color: var(--muted); margin-left: auto; }
+    .sp-match {
+      display: block; padding: 0.4rem 0.8rem; font-size: 0.83rem;
+      border-bottom: 1px solid var(--bg); color: inherit; text-decoration: none;
+    }
+    .sp-match:last-child { border-bottom: none; }
+    .sp-match:hover { background: var(--bg); }
+    .sp-match .kind {
+      display: inline-block; font-size: 0.68rem; text-transform: uppercase;
+      color: var(--muted); border: 1px solid var(--border); border-radius: 3px;
+      padding: 0 0.3rem; margin-right: 0.4rem; vertical-align: middle;
+    }
+    .sp-match mark { background: rgba(255,210,0,0.5); color: inherit; border-radius: 2px; }
+    .search-empty { color: var(--muted); font-size: 0.9rem; padding: 1rem; }
+  </style>
+</head>
+<body>
+<header class="topbar">
+  <span class="brand">paper3</span>
+  <nav>
+    <a href="/matrix" class="btn">Review matrix</a>
+    <a href="/import" class="btn">+ Import</a>
+  </nav>
+</header>
+
+<div class="search-bar">
+  <input type="search" id="corpus-search" placeholder="Search across all papers — title, abstract, sections, highlights, notes…"
+         autocomplete="off" oninput="onSearchInput()">
+  <button class="btn" id="search-clear" onclick="clearSearch()" style="display:none">Clear</button>
+</div>
+<div id="search-results" style="display:none"></div>
+
+<div class="library-controls" id="library-controls">
+  <span>{{ papers|length }} paper{{ 's' if papers|length != 1 else '' }}</span>
+  <form method="get" style="display:flex;gap:0.5rem;align-items:center;margin-left:auto">
+    <label style="font-size:0.85rem">Sort:</label>
+    <select name="sort" onchange="this.form.submit()">
+      <option value="year" {% if sort=='year' %}selected{% endif %}>Year</option>
+      <option value="title" {% if sort=='title' %}selected{% endif %}>Title</option>
+    </select>
+    <select name="order" onchange="this.form.submit()">
+      <option value="desc" {% if order=='desc' %}selected{% endif %}>Desc</option>
+      <option value="asc" {% if order=='asc' %}selected{% endif %}>Asc</option>
+    </select>
+  </form>
+  <button id="select-all-btn" class="btn" onclick="toggleSelectAll()">Select all</button>
+  <button class="btn btn-primary" onclick="exportSelected()">Export references</button>
+</div>
+
+<form id="export-form" method="post" action="/export/references">
+<div class="paper-list" id="paper-list">
+  {% for p in papers %}
+  <div class="paper-card">
+    <input type="checkbox" name="slugs" value="{{ p._slug }}" checked style="margin-top:4px">
+    <div class="meta">
+      <div class="title">
+        <a href="/paper/{{ p._slug }}">{{ p.title or '(untitled)' }}</a>
+        {% if p._has_warning %}<span class="warn-badge" title="{{ p.parse_warnings|join(', ') }}">⚠ parse</span>{% endif %}
+      </div>
+      <div class="authors">
+        {{ p.authors[:3]|join(', ') }}{% if p.authors|length > 3 %}, et al.{% endif %}
+        {% if p.venue %} · {{ p.venue }}{% endif %}
+      </div>
+    </div>
+    <span class="year">{{ p.year or '?' }}</span>
+    <div class="actions">
+      <a href="/paper/{{ p._slug }}" class="btn">Read</a>
+      <a href="/pdf/{{ p._slug }}" class="btn" target="_blank">PDF</a>
+      <button class="btn" onclick="showCite('{{ p._slug }}')">Cite</button>
+      <a href="/export/csv/{{ p._slug }}" class="btn">CSV</a>
+    </div>
+  </div>
+  {% else %}
+  <p class="text-muted mt-2">No papers yet. <a href="/import">Import one</a>.</p>
+  {% endfor %}
+</div>
+</form>
+
+<!-- Citation modal -->
+<div id="cite-modal" class="modal-backdrop hidden" onclick="if(event.target===this)closeCite()">
+  <div class="modal">
+    <h2>Citation</h2>
+    <div id="cite-bibtex-wrap">
+      <strong style="font-size:0.8rem">BibTeX</strong>
+      <pre id="cite-bibtex"></pre>
+      <button class="btn" onclick="copyText('cite-bibtex')">Copy BibTeX</button>
+    </div>
+    <div style="margin-top:1rem" id="cite-apa-wrap">
+      <strong style="font-size:0.8rem">APA 7th</strong>
+      <pre id="cite-apa"></pre>
+      <button class="btn" onclick="copyText('cite-apa')">Copy APA</button>
+    </div>
+    <div class="modal-footer mt-2">
+      <button class="btn" onclick="closeCite()">Close</button>
+    </div>
+  </div>
+</div>
+
+<script>
+async function showCite(slug) {
+  const res = await fetch(`/api/cite/${slug}`);
+  const d = await res.json();
+  document.getElementById('cite-bibtex').textContent = d.bibtex;
+  document.getElementById('cite-apa').textContent = d.apa;
+  document.getElementById('cite-modal').classList.remove('hidden');
+}
+function closeCite() { document.getElementById('cite-modal').classList.add('hidden'); }
+function copyText(id) {
+  navigator.clipboard.writeText(document.getElementById(id).textContent);
+}
+function toggleSelectAll() {
+  const boxes = document.querySelectorAll('input[name=slugs]');
+  const anyUnchecked = [...boxes].some(b => !b.checked);
+  boxes.forEach(b => b.checked = anyUnchecked);
+}
+async function exportSelected() {
+  const form = document.getElementById('export-form');
+  const fd = new FormData(form);
+  const res = await fetch('/export/references', { method: 'POST', body: fd });
+  const d = await res.json();
+  alert(`Exported ${d.count} papers to exports/references.bib and exports/references_apa.txt`);
+}
+
+// ── Corpus search ──────────────────────────────────────────────────────────
+let searchTimer = null;
+function escHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
+}
+function markSnippet(snippet, query) {
+  const esc = escHtml(snippet);
+  if (!query) return esc;
+  const re = new RegExp('(' + query.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'ig');
+  return esc.replace(re, '<mark>$1</mark>');
+}
+function onSearchInput() {
+  const q = document.getElementById('corpus-search').value.trim();
+  document.getElementById('search-clear').style.display = q ? '' : 'none';
+  clearTimeout(searchTimer);
+  if (!q) { clearSearch(); return; }
+  searchTimer = setTimeout(() => runSearch(q), 250);
+}
+function clearSearch() {
+  document.getElementById('corpus-search').value = '';
+  document.getElementById('search-clear').style.display = 'none';
+  document.getElementById('search-results').style.display = 'none';
+  document.getElementById('paper-list').style.display = '';
+  document.getElementById('library-controls').style.display = '';
+}
+async function runSearch(q) {
+  const res = await fetch('/api/search?q=' + encodeURIComponent(q));
+  const d = await res.json();
+  const box = document.getElementById('search-results');
+  document.getElementById('paper-list').style.display = 'none';
+  document.getElementById('library-controls').style.display = 'none';
+  box.style.display = '';
+  if (!d.results.length) {
+    box.innerHTML = `<div class="search-empty">No matches for "${escHtml(q)}".</div>`;
+    return;
+  }
+  box.innerHTML = d.results.map(p => {
+    const matches = p.matches.map(m => {
+      const url = '/paper/' + p.slug + (m.section_id ? '?sec=' + encodeURIComponent(m.section_id) : '');
+      const where = m.label ? ' · ' + escHtml(m.label)
+                  : m.page ? ' · p.' + m.page : '';
+      return `<a class="sp-match" href="${url}"><span class="kind">${escHtml(m.kind)}</span>${markSnippet(m.snippet, q)}<span style="color:var(--muted)">${where}</span></a>`;
+    }).join('');
+    return `<div class="search-paper">
+      <div class="sp-head">
+        <a class="sp-title" href="/paper/${p.slug}">${escHtml(p.title)}</a>
+        <span style="color:var(--muted);font-size:0.8rem">${p.year || ''}</span>
+        <span class="sp-count">${p.count} match${p.count !== 1 ? 'es' : ''}</span>
+      </div>${matches}</div>`;
+  }).join('');
+}
+</script>
+</body>
+</html>

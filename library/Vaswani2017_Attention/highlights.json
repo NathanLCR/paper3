@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "highlights": [
+    {
+      "id": "h-001",
+      "section_id": "sec-03",
+      "section_heading": "Introduction",
+      "start": 10,
+      "end": 80,
+      "text": "Recurrent neural networks",
+      "color": "yellow",
+      "note": "Key motivation",
+      "created_at": "2026-05-28T11:50:29.593394+00:00"
+    },
+    {
+      "id": "h-002",
+      "page": 2,
+      "text": "self-attention",
+      "color": "green",
+      "note": "Key mechanism",
+      "created_at": "2026-05-28T12:41:46.667911+00:00"
+    },
+    {
+      "id": "h-003",
+      "page": 2,
+      "text": "st competitive neural sequence transduction models have an encoder-decoder structure [ 5, 2 , 35].\nHere, the encoder maps an input sequence of symbol representations (x1, ..., xn) to a sequence\nof continuous representations z = (z1, ..., zn). Given z, the decoder then generates an output\nsequence (y1, ..., ym) of symbols",
+      "color": "yellow",
+      "note": "",
+      "created_at": "2026-05-29T07:31:16.779754+00:00"
+    }
+  ]
+}

@@ -1,0 +1,52 @@
+[
+  {
+    "id": "summarize",
+    "label": "Summarize",
+    "template": "Summarize this section in 3–5 sentences. Focus on the central claim and how it is supported.\n\n---\n\n{section}"
+  },
+  {
+    "id": "contributions",
+    "label": "Key contributions",
+    "template": "List the key contributions or novel claims made in this section as bullet points.\n\n---\n\n{section}"
+  },
+  {
+    "id": "method",
+    "label": "Method breakdown",
+    "template": "Describe the method or experimental design in this section. What are the key design choices and why were they made?\n\n---\n\n{section}"
+  },
+  {
+    "id": "critique",
+    "label": "Critique",
+    "template": "What are the limitations or weaknesses of the argument or method described here? What assumptions does it rely on?\n\n---\n\n{section}"
+  },
+  {
+    "id": "related",
+    "label": "Relate to prior work",
+    "template": "How does the approach in this section compare to prior work? What specific gap does it address, and what does it leave unsolved?\n\n---\n\n{section}"
+  },
+  {
+    "id": "explain",
+    "label": "Explain it simply",
+    "template": "Explain the main idea in this section to a first-year PhD student who knows ML fundamentals but is new to this subfield.\n\n---\n\n{section}"
+  },
+  {
+    "id": "results",
+    "label": "Results & baselines",
+    "template": "Extract the key quantitative results from this section. What baselines are used? What does this method outperform, and by how much?\n\n---\n\n{section}"
+  },
+  {
+    "id": "implications",
+    "label": "Implications",
+    "template": "What are the broader implications of this section for future research or real-world applications?\n\n---\n\n{section}"
+  },
+  {
+    "id": "reviewer",
+    "label": "Reviewer questions",
+    "template": "What questions does this section leave unanswered? List what a skeptical peer reviewer would ask.\n\n---\n\n{section}"
+  },
+  {
+    "id": "custom",
+    "label": "My prompt",
+    "template": "{section}"
+  }
+]

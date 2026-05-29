@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Review matrix — paper3</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <style>
+    .matrix-wrap { padding: 1rem; overflow-x: auto; }
+    table.matrix { border-collapse: collapse; width: 100%; font-size: 0.83rem; }
+    table.matrix th, table.matrix td {
+      border: 1px solid var(--border); padding: 0.5rem 0.6rem;
+      vertical-align: top; text-align: left;
+    }
+    table.matrix thead th {
+      background: var(--surface); position: sticky; top: 0; z-index: 1;
+      font-size: 0.75rem; text-transform: uppercase; color: var(--muted);
+    }
+    table.matrix td.paper { min-width: 180px; }
+    table.matrix td.paper .t { font-weight: 600; }
+    table.matrix td.paper .a { color: var(--muted); font-size: 0.78rem; margin-top: 0.15rem; }
+    table.matrix td .empty { color: var(--muted); font-style: italic; }
+    table.matrix td.field { min-width: 200px; white-space: pre-wrap; }
+    .rel { font-weight: 600; text-align: center; }
+    .rel .none { color: var(--muted); font-weight: 400; }
+    .matrix-controls { display: flex; gap: 0.5rem; align-items: center; padding: 0.75rem 1rem 0; }
+    .matrix-controls .spacer { margin-left: auto; }
+  </style>
+</head>
+<body>
+<header class="topbar">
+  <span class="brand"><a href="/" style="color:inherit;text-decoration:none">paper3</a></span>
+  <span style="margin-left:0.5rem;color:var(--muted);flex:1">/ Review matrix</span>
+  <nav>
+    <a href="/" class="btn">← Library</a>
+  </nav>
+</header>
+
+<div class="matrix-controls">
+  <span>{{ rows|length }} paper{{ 's' if rows|length != 1 else '' }}</span>
+  <span class="spacer"></span>
+  <a class="btn" href="/export/matrix.md">Export Markdown</a>
+  <a class="btn btn-primary" href="/export/matrix.csv">Export CSV</a>
+</div>
+
+<div class="matrix-wrap">
+  {% if not rows %}
+  <p class="text-muted">No papers yet. <a href="/import">Import one</a>.</p>
+  {% else %}
+  <table class="matrix">
+    <thead>
+      <tr>
+        <th>Paper</th>
+        {% for key, label in fields %}<th>{{ label }}</th>{% endfor %}
+        <th>Relevance</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for r in rows %}
+      <tr>
+        <td class="paper">
+          <div class="t"><a href="/paper/{{ r.slug }}">{{ r.title }}</a></div>
+          <div class="a">
+            {{ r.authors[:2]|join(', ') }}{% if r.authors|length > 2 %}, et al.{% endif %}
+            {% if r.year %} · {{ r.year }}{% endif %}
+          </div>
+          <div class="a"><a href="/metadata/{{ r.slug }}">Edit summary</a></div>
+        </td>
+        {% for key, label in fields %}
+        <td class="field">{% if r.fields[key] %}{{ r.fields[key] }}{% else %}<span class="empty">—</span>{% endif %}</td>
+        {% endfor %}
+        <td class="rel">{% if r.relevance_score is not none %}{{ r.relevance_score }}{% else %}<span class="none">—</span>{% endif %}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% endif %}
+</div>
+</body>
+</html>

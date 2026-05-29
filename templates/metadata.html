@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Metadata — paper3</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <span class="brand"><a href="/" style="color:inherit;text-decoration:none">paper3</a></span>
+  <span style="margin-left:0.5rem;color:var(--muted)">/ {{ 'New paper' if slug == '_new' else meta.title[:50] }}</span>
+</header>
+
+<div class="form-wrap">
+  <h1>{{ 'Add paper details' if slug == '_new' else 'Edit metadata' }}</h1>
+
+  <form method="post">
+    <div class="field">
+      <label>Title</label>
+      <input name="title" type="text" value="{{ meta.title | e }}" required>
+    </div>
+
+    <div class="field">
+      <label>Authors <span class="text-muted">(semicolon-separated)</span></label>
+      <input name="authors" type="text" value="{{ meta.authors | join('; ') | e }}"
+             placeholder="Jane Smith; John Doe">
+    </div>
+
+    <div class="form-row">
+      <div class="field">
+        <label>Year</label>
+        <input name="year" type="number" min="1900" max="2100" value="{{ meta.year or '' }}">
+      </div>
+      <div class="field">
+        <label>Venue</label>
+        <input name="venue" type="text" value="{{ meta.venue | e }}"
+               placeholder="NeurIPS 2023, ICML, Nature, …">
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="field">
+        <label>DOI</label>
+        <input name="doi" type="text" value="{{ meta.doi or '' | e }}"
+               placeholder="10.48550/arXiv.1706.03762">
+      </div>
+      <div class="field">
+        <label>arXiv ID</label>
+        <input name="arxiv_id" type="text" value="{{ meta.arxiv_id or '' | e }}"
+               placeholder="1706.03762">
+      </div>
+    </div>
+
+    <div class="form-row">
+      <div class="field">
+        <label>Volume</label>
+        <input name="volume" type="text" value="{{ meta.volume or '' | e }}">
+      </div>
+      <div class="field">
+        <label>Issue</label>
+        <input name="issue" type="text" value="{{ meta.issue or '' | e }}">
+      </div>
+      <div class="field">
+        <label>Pages</label>
+        <input name="pages" type="text" value="{{ meta.pages or '' | e }}" placeholder="1–12">
+      </div>
+    </div>
+
+    <div class="field">
+      <label>Publisher</label>
+      <input name="publisher" type="text" value="{{ meta.publisher or '' | e }}">
+    </div>
+
+    <div class="field">
+      <label>Abstract</label>
+      <textarea name="abstract">{{ meta.abstract | e }}</textarea>
+    </div>
+
+    <hr style="border:none;border-top:1px solid var(--border);margin:1.5rem 0">
+    <h2 style="font-size:1rem;margin-bottom:1rem">Reading notes (corpus manifest)</h2>
+
+    <div class="field">
+      <label>Key contributions</label>
+      <textarea name="key_contributions">{{ meta.summary_card.key_contributions | e }}</textarea>
+    </div>
+    <div class="field">
+      <label>Method summary</label>
+      <textarea name="method_summary">{{ meta.summary_card.method_summary | e }}</textarea>
+    </div>
+    <div class="field">
+      <label>Datasets used</label>
+      <textarea name="datasets_used">{{ meta.summary_card.datasets_used | e }}</textarea>
+    </div>
+    <div class="field">
+      <label>Main results</label>
+      <textarea name="main_results">{{ meta.summary_card.main_results | e }}</textarea>
+    </div>
+
+    <div class="form-row">
+      <div class="field">
+        <label>Relevance score <span class="text-muted">(1–5)</span></label>
+        <input name="relevance_score" type="number" min="1" max="5"
+               value="{{ meta.summary_card.relevance_score or '' }}">
+      </div>
+    </div>
+
+    <div class="field">
+      <label>Notes</label>
+      <textarea name="notes">{{ meta.summary_card.notes | e }}</textarea>
+    </div>
+
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary">Save</button>
+      {% if slug != '_new' %}
+      <a href="/paper/{{ slug }}" class="btn">Cancel</a>
+      {% else %}
+      <a href="/" class="btn">Cancel</a>
+      {% endif %}
+    </div>
+  </form>
+</div>
+</body>
+</html>

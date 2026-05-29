@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Import — paper3</title>
+  <link rel="stylesheet" href="/static/style.css">
+</head>
+<body>
+<header class="topbar">
+  <span class="brand"><a href="/" style="color:inherit;text-decoration:none">paper3</a></span>
+  <span style="margin-left:0.5rem;color:var(--muted)">/ Import</span>
+</header>
+
+<div class="import-wrap">
+  <h1>Import a paper</h1>
+  <p class="text-muted" style="font-size:0.9rem;margin-bottom:1.25rem">
+    Paste an arXiv ID, DOI, or URL (arXiv, OpenReview, ACL Anthology, PMLR).
+  </p>
+
+  <form method="post">
+    <div class="field">
+      <label for="identifier">arXiv ID, DOI, or URL</label>
+      <input id="identifier" name="identifier" type="text" autofocus
+             placeholder="e.g. 1706.03762 or 10.18653/v1/2021.acl-long.1 or https://openreview.net/…"
+             value="{{ url | e }}">
+    </div>
+    {% if error %}
+    <div class="error">{{ error }}</div>
+    {% endif %}
+    <div class="form-actions">
+      <button type="submit" class="btn btn-primary">Import</button>
+      <a href="/" class="btn">Cancel</a>
+    </div>
+  </form>
+
+  <div class="bookmarklet mt-2">
+    <strong>Bookmarklet</strong> — drag this to your bookmarks bar to import the current page with one click:
+    <br>
+    <a href="javascript:(function(){window.open('http://localhost:8123/import?url='+encodeURIComponent(location.href),'_blank','width=600,height=400');})();"
+       onclick="return false"
+       style="display:inline-block;margin-top:0.5rem;padding:0.3rem 0.75rem;background:var(--accent);color:#fff;border-radius:4px;font-size:0.85rem">
+      📄 paper3
+    </a>
+    <code>javascript:(function(){window.open('http://localhost:8123/import?url='+encodeURIComponent(location.href),'_blank','width=600,height=400');})();</code>
+  </div>
+</div>
+</body>
+</html>

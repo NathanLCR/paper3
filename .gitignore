@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+*.egg-info/
+
+# Generated exports
+exports/*.bib
+exports/*.txt
+exports/*.csv
+exports/*.md
+
+# Local editor / agent config
+.claude/
+
+# macOS app build artifacts
+macapp/build/
+macapp/dist/
+
+# OS
+.DS_Store

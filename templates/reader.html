@@ -1,0 +1,737 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>{{ meta.title or slug }} — paper3</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <script src="/static/pdfjs/pdf.min.js"></script>
+  <style>
+    /* ── PDF viewer ── */
+    #pdf-container {
+      flex: 1;
+      overflow-y: auto;
+      padding: 1rem;
+      background: #666;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 12px;
+    }
+    @media (prefers-color-scheme: dark) { #pdf-container { background: #3a3a3a; } }
+
+    .page-wrapper {
+      position: relative;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.4);
+      background: #fff;
+      line-height: 0; /* collapse whitespace between canvas and text-layer */
+      flex-shrink: 0; /* keep placeholder height; empty lazy pages must not collapse in the flex column */
+    }
+    .page-wrapper canvas { display: block; }
+
+    /* Text layer — transparent spans for selection only (mirrors pdf.js pdf_viewer.css) */
+    .text-layer {
+      position: absolute;
+      inset: 0;
+      overflow: hidden;
+      line-height: 1;
+      text-align: initial;
+      text-size-adjust: none;
+      forced-color-adjust: none;
+      transform-origin: 0 0;
+      z-index: 2;
+      -webkit-user-select: text;
+      user-select: text;
+    }
+    .text-layer span,
+    .text-layer br {
+      color: transparent;
+      position: absolute;
+      white-space: pre;
+      cursor: text;
+      transform-origin: 0% 0%;
+    }
+    /* Target text nodes inside spans so the whole run highlights on selection */
+    .text-layer ::selection { background: rgba(0, 100, 255, 0.30); }
+    .text-layer ::-moz-selection { background: rgba(0, 100, 255, 0.30); }
+    .text-layer .endOfContent {
+      display: block; position: absolute; inset: 100% 0 0;
+      z-index: -1; cursor: default; user-select: none;
+    }
+
+    /* Highlight colours applied directly to text-layer spans */
+    .text-layer span.hl-yellow { background: rgba(255, 210, 0,  0.45); }
+    .text-layer span.hl-green  { background: rgba(40,  200, 40, 0.40); }
+    .text-layer span.hl-red    { background: rgba(220, 50,  50, 0.40); }
+    .text-layer span[data-hl-id] { cursor: pointer; border-radius: 2px; }
+    .text-layer span.hl-flash { animation: hl-flash 1.1s ease-out; }
+    @keyframes hl-flash {
+      0%, 40% { box-shadow: 0 0 0 2px var(--accent); }
+      100%    { box-shadow: 0 0 0 2px transparent; }
+    }
+
+    /* ── Selection toolbar (appears on mouseup over a selection) ── */
+    #sel-toolbar {
+      position: fixed;
+      display: none;
+      align-items: center;
+      gap: 0.35rem;
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 0.3rem 0.5rem;
+      box-shadow: 0 4px 14px rgba(0,0,0,0.25);
+      z-index: 300;
+      pointer-events: all;
+    }
+    #sel-toolbar .color-btn {
+      width: 18px; height: 18px;
+      border-radius: 50%; border: 2px solid transparent; cursor: pointer;
+    }
+    #sel-toolbar .color-btn.yellow { background: #ffe066; }
+    #sel-toolbar .color-btn.green  { background: #b6f0b6; }
+    #sel-toolbar .color-btn.red    { background: #f0b6b6; }
+    #sel-toolbar .color-btn.active { border-color: var(--accent); }
+
+    /* ── Highlights panel ── */
+    #hl-panel {
+      width: 260px;
+      min-width: 260px;
+      border-left: 1px solid var(--border);
+      background: var(--surface);
+      overflow-y: auto;
+      padding: 0.75rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.4rem;
+      transition: width 0.2s, min-width 0.2s, padding 0.2s;
+    }
+    #hl-panel.collapsed {
+      width: 0; min-width: 0; padding: 0; overflow: hidden;
+    }
+    #hl-panel h2 { font-size: 0.8rem; text-transform: uppercase; color: var(--muted); margin-bottom: 0.25rem; }
+    .hl-card {
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 0.45rem 0.6rem;
+      font-size: 0.82rem;
+      cursor: pointer;
+    }
+    .hl-card:hover { background: var(--bg); }
+    .hl-card.unanchored { opacity: 0.6; }
+    .hl-card .hl-excerpt { font-style: italic; color: var(--muted); margin-bottom: 0.2rem; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+    .hl-card .hl-meta { font-size: 0.75rem; color: var(--muted); display: flex; justify-content: space-between; align-items: center; }
+    .hl-card .hl-actions { display: flex; gap: 0.4rem; align-items: center; }
+    .hl-card .color-dot {
+      width: 13px; height: 13px; border-radius: 50%; cursor: pointer;
+      border: 1px solid rgba(0,0,0,0.2);
+    }
+    .hl-card .hl-del {
+      background: none; border: none; cursor: pointer; color: var(--muted);
+      font-size: 1rem; line-height: 1; padding: 0 0.15rem; border-radius: 3px;
+    }
+    .hl-card .hl-del:hover { color: var(--warn); background: var(--bg); }
+    .hl-card textarea {
+      width: 100%; font-size: 0.78rem; border: 1px solid var(--border); border-radius: 3px;
+      padding: 0.2rem 0.35rem; margin-top: 0.25rem; background: var(--bg); color: var(--text);
+      resize: vertical; min-height: 40px;
+    }
+
+    /* ── Reader wrap override for PDF layout ── */
+    .reader-wrap { overflow: hidden; }
+
+    /* Page number badge */
+    .page-badge {
+      position: absolute;
+      bottom: 4px; right: 6px;
+      font-size: 10px; color: #888;
+      background: rgba(255,255,255,0.7);
+      padding: 1px 4px; border-radius: 2px;
+      pointer-events: none;
+    }
+    @media (prefers-color-scheme: dark) {
+      .page-badge { background: rgba(0,0,0,0.5); color: #aaa; }
+    }
+  </style>
+</head>
+<body>
+<header class="topbar">
+  <span class="brand"><a href="/" style="color:inherit;text-decoration:none">paper3</a></span>
+  <span style="margin-left:0.5rem;color:var(--muted);flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">
+    / {{ meta.title[:70] }}{% if meta.title|length > 70 %}…{% endif %}
+  </span>
+  <nav style="flex-shrink:0">
+    <a href="/metadata/{{ slug }}" class="btn">Edit</a>
+    <button class="btn" onclick="showCite()">Cite</button>
+    <a href="/export/csv/{{ slug }}" class="btn">CSV</a>
+    <button class="btn" id="hl-toggle-btn" onclick="toggleHlPanel()" title="Toggle highlights panel">Highlights ◀</button>
+  </nav>
+</header>
+
+<!-- Copy-to-LLM bar (always visible above PDF) -->
+<div class="prompt-bar" style="padding: 0.5rem 1rem; border-bottom: 1px solid var(--border); background: var(--surface);">
+  <select id="prompt-select">
+    {% for p in prompts %}
+    <option value="{{ p.id }}" data-template="{{ p.template | e }}">{{ p.label }}</option>
+    {% endfor %}
+  </select>
+  <button class="btn btn-primary" id="copy-btn" onclick="copySection()">Copy section</button>
+  <span id="section-label" style="font-size:0.82rem;color:var(--muted);margin-left:0.25rem">
+    {% if meta.sections %}(click a section in the sidebar){% else %}(no sections parsed){% endif %}
+  </span>
+</div>
+
+<div class="reader-wrap">
+  <!-- Left sidebar: section list -->
+  <nav class="sidebar" id="sidebar">
+    <h2>Sections</h2>
+    {% for sec in meta.sections %}
+    <a class="section-link"
+       data-sec="{{ sec.id }}"
+       data-page="{{ sec.page_start }}"
+       data-content="{{ sec.content | e }}"
+       onclick="selectSection(this)">{{ sec.heading }}</a>
+    {% else %}
+    <span class="text-muted" style="padding:0.5rem 1rem;font-size:0.83rem;display:block">No sections parsed.</span>
+    {% endfor %}
+    {% if meta.parse_warnings %}
+    <div style="padding:0.5rem 1rem;font-size:0.8rem;color:var(--warn)">
+      ⚠ {{ meta.parse_warnings|join(', ') }}
+    </div>
+    {% endif %}
+  </nav>
+
+  <!-- PDF viewer -->
+  <div id="pdf-container">
+    <div id="pdf-loading" style="color:#fff;padding:2rem;font-size:0.9rem">Loading PDF…</div>
+  </div>
+
+  <!-- Right panel: highlights (collapsed by default, toggle in topbar) -->
+  <div id="hl-panel" class="collapsed">
+    <h2>Highlights</h2>
+    <button class="btn" style="font-size:0.8rem;margin-bottom:0.5rem" onclick="copyAllHighlights(this)">Copy all as Markdown</button>
+    <div id="hl-list"></div>
+  </div>
+</div>
+
+<!-- Selection toolbar -->
+<div id="sel-toolbar">
+  <span style="font-size:0.78rem;color:var(--muted)">Highlight</span>
+  <button class="color-btn yellow" onclick="highlightWith('yellow')" title="Yellow (press H)"></button>
+  <button class="color-btn green"  onclick="highlightWith('green')"  title="Green"></button>
+  <button class="color-btn red"    onclick="highlightWith('red')"    title="Red"></button>
+  <span style="width:1px;height:18px;background:var(--border)"></span>
+  <select id="sel-prompt" title="Prompt to wrap the selection in" style="font-size:0.78rem;max-width:130px">
+    {% for p in prompts %}
+    <option value="{{ p.id }}" data-template="{{ p.template | e }}">{{ p.label }}</option>
+    {% endfor %}
+  </select>
+  <button class="btn" id="ask-llm-btn" style="padding:0.15rem 0.5rem;font-size:0.8rem"
+          onclick="askAboutSelection()" title="Copy this selection wrapped in the chosen prompt">Ask LLM</button>
+  <button class="btn" style="padding:0.15rem 0.4rem;font-size:0.8rem" onclick="hideSelToolbar()" title="Dismiss">✕</button>
+</div>
+
+<!-- Transient toast -->
+<div id="toast" style="position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--surface);border:1px solid var(--border);box-shadow:0 4px 14px rgba(0,0,0,0.25);border-radius:6px;padding:0.5rem 0.9rem;font-size:0.85rem;z-index:400;display:none"></div>
+
+<!-- Citation modal -->
+<div id="cite-modal" class="modal-backdrop hidden" onclick="if(event.target===this)closeCite()">
+  <div class="modal">
+    <h2>Citation</h2>
+    <strong style="font-size:0.8rem">BibTeX</strong>
+    <pre id="cite-bibtex"></pre>
+    <button class="btn" onclick="copyEl('cite-bibtex')">Copy BibTeX</button>
+    <div style="margin-top:1rem">
+      <strong style="font-size:0.8rem">APA 7th</strong>
+      <pre id="cite-apa"></pre>
+      <button class="btn" onclick="copyEl('cite-apa')">Copy APA</button>
+    </div>
+    <div class="modal-footer mt-2">
+      <button class="btn" onclick="closeCite()">Close</button>
+    </div>
+  </div>
+</div>
+
+<script>
+// ── Constants ─────────────────────────────────────────────────────────────────
+const SLUG = {{ slug | tojson }};
+const PDF_URL = '/pdf/' + SLUG;
+let SCALE = 1.5; // recomputed from container width before first render
+
+// Pre-loaded data from server
+let ALL_HIGHLIGHTS = {{ highlights | tojson }};
+
+// ── State ─────────────────────────────────────────────────────────────────────
+let selectedColor = 'yellow';   // last colour used; default for the H shortcut
+let currentSectionText = '';
+let currentSectionLabel = '';
+let pdfDoc = null;
+// pageTextItems[pageNum] = [{str, transform, width, height}, ...]
+const pageTextItems = {};
+// renderPromises[pageNum] = Promise that resolves once the page is fully rendered
+const renderPromises = {};
+
+// ── PDF.js setup ──────────────────────────────────────────────────────────────
+pdfjsLib.GlobalWorkerOptions.workerSrc = '/static/pdfjs/pdf.worker.min.js';
+
+// Render pages on demand as they approach the viewport (lazy render). rootMargin
+// preloads pages within ~1.5 screens above/below so scrolling stays smooth.
+const pageObserver = new IntersectionObserver((entries) => {
+  for (const entry of entries) {
+    if (entry.isIntersecting) {
+      pageObserver.unobserve(entry.target);
+      renderPage(parseInt(entry.target.dataset.page, 10));
+    }
+  }
+}, { root: document.getElementById('pdf-container'), rootMargin: '150% 0px' });
+
+// Force a page to render now (used when jumping to a section/highlight that may
+// not have scrolled into view yet). Returns the render promise.
+function ensurePageRendered(pageNum) {
+  const wrapper = document.getElementById('page-' + pageNum);
+  if (!wrapper) return Promise.resolve();
+  pageObserver.unobserve(wrapper);
+  return renderPage(pageNum);
+}
+
+async function loadPDF() {
+  try {
+    pdfDoc = await pdfjsLib.getDocument(PDF_URL).promise;
+
+    // Compute scale from first page + available container width
+    const firstPage = await pdfDoc.getPage(1);
+    const nativeVp = firstPage.getViewport({ scale: 1 });
+    const container = document.getElementById('pdf-container');
+    const available = Math.max(container.clientWidth - 32, 300);
+    SCALE = Math.min(Math.max(available / nativeVp.width, 0.5), 2.5);
+
+    document.getElementById('pdf-loading').remove();
+    renderHlPanel();  // show highlight cards immediately
+
+    // Estimate page box from page 1; correct per page when it actually renders.
+    // Placeholders give the scrollbar its full height so lazy loading feels seamless.
+    const estVp = firstPage.getViewport({ scale: SCALE });
+    for (let i = 1; i <= pdfDoc.numPages; i++) {
+      const wrapper = document.createElement('div');
+      wrapper.className = 'page-wrapper';
+      wrapper.id = 'page-' + i;
+      wrapper.dataset.page = i;
+      wrapper.style.width = estVp.width + 'px';
+      wrapper.style.height = estVp.height + 'px';
+      const badge = document.createElement('div');
+      badge.className = 'page-badge';
+      badge.textContent = i;
+      wrapper.appendChild(badge);
+      container.appendChild(wrapper);
+      pageObserver.observe(wrapper);
+    }
+  } catch (e) {
+    console.error('[paper3] loadPDF failed:', e);
+    const el = document.getElementById('pdf-loading');
+    if (el) el.textContent = 'Failed to load PDF: ' + e.message;
+  }
+}
+
+function renderPage(pageNum) {
+  if (renderPromises[pageNum]) return renderPromises[pageNum];
+  renderPromises[pageNum] = (async () => {
+    const wrapper = document.getElementById('page-' + pageNum);
+    if (!wrapper) return;
+
+    const page = await pdfDoc.getPage(pageNum);
+    const viewport = page.getViewport({ scale: SCALE });
+    // Correct the placeholder box to the real page dimensions
+    wrapper.style.width = viewport.width + 'px';
+    wrapper.style.height = viewport.height + 'px';
+
+    // Canvas
+    const canvas = document.createElement('canvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = viewport.width;
+    canvas.height = viewport.height;
+    await page.render({ canvasContext: ctx, viewport }).promise;
+    wrapper.appendChild(canvas);
+
+    // Text layer — use PDF.js's own renderer so spans align with the canvas glyphs
+    const textContent = await page.getTextContent();
+    pageTextItems[pageNum] = textContent.items;
+
+    const textDiv = document.createElement('div');
+    textDiv.className = 'text-layer';
+    textDiv.dataset.page = pageNum;
+    textDiv.style.width = viewport.width + 'px';
+    textDiv.style.height = viewport.height + 'px';
+    textDiv.style.setProperty('--scale-factor', SCALE);
+    wrapper.appendChild(textDiv);
+
+    await pdfjsLib.renderTextLayer({
+      textContentSource: textContent,
+      container: textDiv,
+      viewport,
+    }).promise;
+
+    // Re-anchor any stored highlights now that this page's spans exist
+    const pageHls = ALL_HIGHLIGHTS.filter(h => h.page === pageNum);
+    if (pageHls.length) {
+      for (const hl of pageHls) hl._anchored = applyHighlightToPage(hl.page, hl.text, hl.color, hl.id);
+      renderHlPanel();
+    }
+  })();
+  return renderPromises[pageNum];
+}
+
+// ── Highlights: apply stored ──────────────────────────────────────────────────
+function applyHighlightToPage(pageNum, hlText, color, hlId) {
+  const textDiv = document.querySelector(`.text-layer[data-page="${pageNum}"]`);
+  if (!textDiv) return false;
+  const spans = Array.from(textDiv.querySelectorAll('span')).filter(s => s.textContent.length);
+  if (!spans.length) return false;
+
+  // Match with ALL whitespace stripped on both sides. PDF text extraction and
+  // window.getSelection().toString() both insert/drop whitespace inconsistently
+  // (line breaks between spans, missing spaces like "evaluation,some"), so any
+  // whitespace-sensitive comparison fails to re-anchor.
+  const target = hlText.replace(/\s+/g, '');
+  if (!target) return false;
+
+  let full = '';
+  for (const s of spans) full += s.textContent;
+
+  let stripped = '';
+  const map = []; // map[i] = index in `full` of the i-th non-whitespace char
+  for (let i = 0; i < full.length; i++) {
+    if (!/\s/.test(full[i])) { stripped += full[i]; map.push(i); }
+  }
+
+  const matchPos = stripped.indexOf(target);
+  if (matchPos === -1) return false;
+  const origStart = map[matchPos];
+  const origEnd = map[matchPos + target.length - 1] + 1; // exclusive
+
+  // Mark every span overlapping [origStart, origEnd)
+  let pos = 0, marked = 0;
+  for (const s of spans) {
+    const end = pos + s.textContent.length;
+    if (pos < origEnd && end > origStart) {
+      s.classList.add('hl-' + color);
+      if (hlId) { s.dataset.hlId = hlId; s.dataset.hlColor = color; }
+      marked++;
+    }
+    pos = end;
+  }
+  return marked > 0;
+}
+
+function clearHighlightFromPage(hlId) {
+  document.querySelectorAll(`span[data-hl-id="${hlId}"]`).forEach(el => {
+    el.className = '';
+    delete el.dataset.hlId;
+    delete el.dataset.hlColor;
+  });
+}
+
+// ── Highlight panel ───────────────────────────────────────────────────────────
+function renderHlPanel() {
+  const list = document.getElementById('hl-list');
+  if (!ALL_HIGHLIGHTS.length) {
+    list.innerHTML = '<span class="text-muted" style="font-size:0.82rem">No highlights yet. Select text in the PDF and press H.</span>';
+    return;
+  }
+  const swatch = c => c === 'yellow' ? '#ffe066' : c === 'green' ? '#b6f0b6' : '#f0b6b6';
+  list.innerHTML = ALL_HIGHLIGHTS.map(hl => {
+    const loc = hl.page ? 'p.' + hl.page : (hl.section_heading || '');
+    const warn = hl._anchored === false
+      ? '<span title="Couldn\'t locate this text on the page" style="color:var(--warn)">⚠ </span>'
+      : '';
+    return `
+    <div class="hl-card${hl._anchored === false ? ' unanchored' : ''}" id="hlcard-${hl.id}" onclick="scrollToHl('${hl.id}',${hl.page || 0})">
+      <div class="hl-excerpt">"${escHtml(hl.text)}"</div>
+      <div class="hl-meta">
+        <span>${warn}${loc}</span>
+        <span class="hl-actions">
+          <span class="color-dot" style="background:${swatch(hl.color)}" title="Cycle colour" onclick="event.stopPropagation();cycleColor('${hl.id}')"></span>
+          <button class="hl-del" title="Delete highlight" onclick="event.stopPropagation();deleteHL('${hl.id}')">×</button>
+        </span>
+      </div>
+      <textarea placeholder="Add note…" oninput="updateNote('${hl.id}',this.value)" onclick="event.stopPropagation()">${escHtml(hl.note || '')}</textarea>
+    </div>`;
+  }).join('');
+}
+
+async function scrollToHl(hlId, pageNum) {
+  let span = document.querySelector(`span[data-hl-id="${hlId}"]`);
+  if (span) { span.scrollIntoView({ behavior: 'smooth', block: 'center' }); flashHl(hlId); return; }
+  // Page may not be rendered yet (lazy render): render it, then locate the span
+  if (pageNum) {
+    const wrapper = document.getElementById('page-' + pageNum);
+    if (wrapper) wrapper.scrollIntoView({ block: 'center' });
+    await ensurePageRendered(pageNum);
+    span = document.querySelector(`span[data-hl-id="${hlId}"]`);
+    if (span) { span.scrollIntoView({ behavior: 'smooth', block: 'center' }); flashHl(hlId); }
+  }
+}
+
+function flashHl(hlId) {
+  document.querySelectorAll(`span[data-hl-id="${hlId}"]`).forEach(el => {
+    el.classList.remove('hl-flash');
+    void el.offsetWidth; // restart animation
+    el.classList.add('hl-flash');
+    setTimeout(() => el.classList.remove('hl-flash'), 1200);
+  });
+}
+
+async function cycleColor(hlId) {
+  const order = ['yellow', 'green', 'red'];
+  const hl = ALL_HIGHLIGHTS.find(h => h.id === hlId);
+  if (!hl) return;
+  const next = order[(order.indexOf(hl.color) + 1) % order.length];
+  hl.color = next;
+  clearHighlightFromPage(hlId);
+  applyHighlightToPage(hl.page, hl.text, next, hlId);
+  renderHlPanel();
+  fetch(`/api/highlights/${SLUG}/${hlId}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ color: next }),
+  });
+}
+
+async function deleteHL(hlId) {
+  await fetch(`/api/highlights/${SLUG}/${hlId}`, { method: 'DELETE' });
+  clearHighlightFromPage(hlId);
+  ALL_HIGHLIGHTS = ALL_HIGHLIGHTS.filter(h => h.id !== hlId);
+  renderHlPanel();
+}
+
+const noteTimers = {};
+function updateNote(hlId, note) {
+  const hl = ALL_HIGHLIGHTS.find(h => h.id === hlId);
+  if (hl) hl.note = note;
+  clearTimeout(noteTimers[hlId]);
+  noteTimers[hlId] = setTimeout(() => {
+    fetch(`/api/highlights/${SLUG}/${hlId}`, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ note }),
+    });
+  }, 400);
+}
+
+// ── Selection → highlight flow ────────────────────────────────────────────────
+let selectionBacking = null; // stores {pageNum, text} for the live selection
+
+document.addEventListener('mouseup', e => {
+  if (e.target.closest('#sel-toolbar')) return; // ignore clicks on our own toolbar
+  setTimeout(() => {
+    const sel = window.getSelection();
+    const text = sel?.toString().trim();
+    if (!text || sel.rangeCount === 0) { hideSelToolbar(); return; }
+
+    // Resolve the page from the selection anchor; bail if it's outside a text layer
+    const anchorNode = sel.anchorNode;
+    const spanEl = anchorNode?.nodeType === 3 ? anchorNode.parentElement : anchorNode;
+    const layer = spanEl?.closest?.('.text-layer');
+    const pageNum = parseInt(layer?.dataset?.page || 0);
+    if (!pageNum) { hideSelToolbar(); return; }
+
+    selectionBacking = { pageNum, text };
+    positionToolbar(sel.getRangeAt(0).getBoundingClientRect());
+  }, 10);
+});
+
+function positionToolbar(rect) {
+  const tb = document.getElementById('sel-toolbar');
+  tb.style.display = 'flex';
+  // #sel-toolbar is position:fixed → getBoundingClientRect() is already viewport-relative
+  const tbW = tb.offsetWidth, tbH = tb.offsetHeight;
+  let left = rect.left + rect.width / 2 - tbW / 2;
+  left = Math.max(8, Math.min(left, window.innerWidth - tbW - 8));
+  let top = rect.top - tbH - 8;
+  if (top < 8) top = rect.bottom + 8; // flip below the selection if there's no room above
+  tb.style.left = left + 'px';
+  tb.style.top = top + 'px';
+}
+
+document.addEventListener('keydown', e => {
+  const t = e.target;
+  const typing = t && (t.tagName === 'TEXTAREA' || t.tagName === 'INPUT' || t.isContentEditable);
+  if (!typing && (e.key === 'h' || e.key === 'H') && !e.ctrlKey && !e.metaKey && !e.altKey && selectionBacking) {
+    e.preventDefault();
+    highlightWith(selectedColor);
+  }
+  if (e.key === 'Escape') hideSelToolbar();
+});
+
+// Hide the floating toolbar when the PDF scrolls (it's fixed and would otherwise drift)
+document.getElementById('pdf-container').addEventListener('scroll', hideSelToolbar, { passive: true });
+
+function hideSelToolbar() {
+  document.getElementById('sel-toolbar').style.display = 'none';
+}
+
+// Color swatch = create the highlight immediately. Notes are added later from the panel.
+function highlightWith(color) {
+  if (!selectionBacking) return;
+  selectedColor = color;
+  const { pageNum, text } = selectionBacking;
+  selectionBacking = null;
+  hideSelToolbar();
+  window.getSelection()?.removeAllRanges();
+  createHighlight(pageNum, text, color);
+}
+
+// Ask LLM: wrap the live selection in the chosen prompt template and copy it.
+// No embedded model calls — the user pastes the result into their LLM of choice.
+function askAboutSelection() {
+  if (!selectionBacking) return;
+  const { text } = selectionBacking;
+  const sel = document.getElementById('sel-prompt');
+  const opt = sel.options[sel.selectedIndex];
+  const template = opt.dataset.template || '{section}';
+  const final = template.replace('{section}', text);
+  navigator.clipboard.writeText(final).then(() => {
+    showToast(`Copied prompt "${opt.textContent.trim()}" — paste into your LLM`);
+  });
+  hideSelToolbar();
+  window.getSelection()?.removeAllRanges();
+  selectionBacking = null;
+}
+
+let toastTimer = null;
+function showToast(msg) {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.style.display = 'block';
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { t.style.display = 'none'; }, 2200);
+}
+
+async function createHighlight(pageNum, text, color) {
+  const res = await fetch(`/api/highlights/${SLUG}`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ page: pageNum, text, color, note: '' }),
+  });
+  const saved = await res.json();
+  saved._anchored = applyHighlightToPage(saved.page, saved.text, saved.color, saved.id);
+  ALL_HIGHLIGHTS.push(saved);
+  renderHlPanel();
+  if (saved._anchored) flashHl(saved.id);
+}
+
+// ── Copy section (from sidebar selection) ────────────────────────────────────
+function selectSection(el) {
+  document.querySelectorAll('.section-link').forEach(l => l.classList.remove('active'));
+  el.classList.add('active');
+  currentSectionText = el.dataset.content || '';
+  currentSectionLabel = el.textContent.trim();
+  document.getElementById('section-label').textContent = currentSectionLabel;
+  // Jump to page
+  const page = parseInt(el.dataset.page || 1);
+  const wrapper = document.getElementById('page-' + page);
+  if (wrapper) { wrapper.scrollIntoView({ behavior: 'smooth', block: 'start' }); ensurePageRendered(page); }
+  // Restore prompt
+  const saved = sessionStorage.getItem('paper3_prompt');
+  if (saved) {
+    const sel = document.getElementById('prompt-select');
+    for (let i = 0; i < sel.options.length; i++) {
+      if (sel.options[i].value === saved) { sel.selectedIndex = i; break; }
+    }
+  }
+}
+
+// Keep the top prompt bar and the selection-toolbar prompt picker in sync
+function setPromptValue(id, value) {
+  const sel = document.getElementById(id);
+  if (!sel) return;
+  for (let i = 0; i < sel.options.length; i++) {
+    if (sel.options[i].value === value) { sel.selectedIndex = i; break; }
+  }
+}
+document.getElementById('prompt-select').addEventListener('change', function() {
+  sessionStorage.setItem('paper3_prompt', this.value);
+  setPromptValue('sel-prompt', this.value);
+});
+document.getElementById('sel-prompt').addEventListener('change', function() {
+  sessionStorage.setItem('paper3_prompt', this.value);
+  setPromptValue('prompt-select', this.value);
+});
+
+function copySection() {
+  if (!currentSectionText) { alert('Click a section in the sidebar first.'); return; }
+  const sel = document.getElementById('prompt-select');
+  const template = sel.options[sel.selectedIndex].dataset.template;
+  const final = template.replace('{section}', currentSectionText);
+  navigator.clipboard.writeText(final).then(() => {
+    const btn = document.getElementById('copy-btn');
+    btn.textContent = 'Copied!';
+    setTimeout(() => btn.textContent = 'Copy section', 1200);
+  });
+}
+
+// ── Copy all highlights as Markdown ──────────────────────────────────────────
+function copyAllHighlights(btn) {
+  if (!ALL_HIGHLIGHTS.length) { alert('No highlights yet.'); return; }
+  const lines = ALL_HIGHLIGHTS.map(h => {
+    const loc = h.page ? `p.${h.page}` : (h.section_heading || '?');
+    return `- **[${loc}]** "${h.text}"${h.note ? `\n  > ${h.note}` : ''}`;
+  });
+  navigator.clipboard.writeText(lines.join('\n')).then(() => {
+    if (btn) { const o = btn.textContent; btn.textContent = 'Copied!'; setTimeout(() => btn.textContent = o, 1200); }
+  });
+}
+
+// ── Citation modal ────────────────────────────────────────────────────────────
+async function showCite() {
+  const res = await fetch(`/api/cite/${SLUG}`);
+  const d = await res.json();
+  document.getElementById('cite-bibtex').textContent = d.bibtex;
+  document.getElementById('cite-apa').textContent = d.apa;
+  document.getElementById('cite-modal').classList.remove('hidden');
+}
+function closeCite() { document.getElementById('cite-modal').classList.add('hidden'); }
+function copyEl(id) { navigator.clipboard.writeText(document.getElementById(id).textContent); }
+
+// ── Highlights panel toggle ───────────────────────────────────────────────────
+function toggleHlPanel() {
+  const panel = document.getElementById('hl-panel');
+  const btn = document.getElementById('hl-toggle-btn');
+  const collapsed = panel.classList.toggle('collapsed');
+  btn.textContent = collapsed ? 'Highlights ◀' : 'Highlights ▶';
+}
+
+// ── Utilities ─────────────────────────────────────────────────────────────────
+function escHtml(s) {
+  return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+// Click a highlighted span → reveal (and flash) its card in the panel
+document.getElementById('pdf-container').addEventListener('click', e => {
+  if (window.getSelection()?.toString().trim()) return; // ignore the click that ends a drag-select
+  const span = e.target.closest?.('span[data-hl-id]');
+  if (!span) return;
+  const id = span.dataset.hlId;
+  const panel = document.getElementById('hl-panel');
+  if (panel.classList.contains('collapsed')) toggleHlPanel();
+  const card = document.getElementById('hlcard-' + id);
+  if (card) {
+    card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    card.style.outline = '2px solid var(--accent)';
+    setTimeout(() => card.style.outline = '', 1200);
+  }
+});
+
+// ── Init ──────────────────────────────────────────────────────────────────────
+loadPDF();
+// Deep-link from corpus search (?sec=<id>) → open that section; else first section
+const deepSec = new URLSearchParams(location.search).get('sec');
+const targetSection = deepSec
+  ? document.querySelector(`.section-link[data-sec="${deepSec}"]`)
+  : null;
+const firstSection = targetSection || document.querySelector('.section-link');
+if (firstSection) selectSection(firstSection);
+// Restore last-used prompt into both pickers
+const savedPrompt = sessionStorage.getItem('paper3_prompt');
+if (savedPrompt) { setPromptValue('prompt-select', savedPrompt); setPromptValue('sel-prompt', savedPrompt); }
+</script>
+</body>
+</html>
