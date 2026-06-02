@@ -63,7 +63,10 @@
             {{ r.authors[:2]|join(', ') }}{% if r.authors|length > 2 %}, et al.{% endif %}
             {% if r.year %} · {{ r.year }}{% endif %}
           </div>
-          <div class="a"><a href="/metadata/{{ r.slug }}">Edit summary</a></div>
+          <div class="a">
+            <a href="/paper/{{ r.slug }}">Edit notes</a>
+            · <a href="/export/review/{{ r.slug }}.md">Review .md</a>
+          </div>
         </td>
         {% for key, label in fields %}
         <td class="field">{% if r.fields[key] %}{{ r.fields[key] }}{% else %}<span class="empty">—</span>{% endif %}</td>

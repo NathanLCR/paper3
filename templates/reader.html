@@ -136,6 +136,46 @@
       resize: vertical; min-height: 40px;
     }
 
+    /* ── Review notes panel ── */
+    #notes-panel {
+      width: 360px;
+      min-width: 360px;
+      border-left: 1px solid var(--border);
+      background: var(--surface);
+      overflow-y: auto;
+      padding: 0.75rem;
+      display: flex;
+      flex-direction: column;
+      gap: 0.5rem;
+      transition: width 0.2s, min-width 0.2s, padding 0.2s;
+    }
+    #notes-panel.collapsed {
+      width: 0; min-width: 0; padding: 0; overflow: hidden;
+    }
+    #notes-panel h2 { font-size: 0.8rem; text-transform: uppercase; color: var(--muted); }
+    #notes-panel .notes-actions { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+    #notes-panel .notes-actions .btn { font-size: 0.78rem; }
+    .note-group { border: 1px solid var(--border); border-radius: 5px; overflow: hidden; }
+    .note-group > summary {
+      cursor: pointer; padding: 0.4rem 0.6rem; font-weight: 600; font-size: 0.82rem;
+      background: var(--bg); list-style: none; user-select: none;
+    }
+    .note-group > summary::-webkit-details-marker { display: none; }
+    .note-group > summary::before { content: "▸ "; color: var(--muted); }
+    .note-group[open] > summary::before { content: "▾ "; }
+    .note-group .note-fields { padding: 0.5rem 0.6rem; display: flex; flex-direction: column; gap: 0.6rem; }
+    .note-field label {
+      display: block; font-size: 0.76rem; font-weight: 600; color: var(--text);
+      margin-bottom: 0.15rem;
+    }
+    .note-field .hint { font-weight: 400; color: var(--muted); font-size: 0.72rem; display: block; }
+    .note-field textarea {
+      width: 100%; font-size: 0.82rem; border: 1px solid var(--border); border-radius: 3px;
+      padding: 0.3rem 0.4rem; background: var(--bg); color: var(--text);
+      resize: vertical; min-height: 48px; line-height: 1.45; font-family: inherit;
+    }
+    #notes-saved { font-size: 0.72rem; color: var(--muted); min-height: 1em; }
+
     /* ── Reader wrap override for PDF layout ── */
     .reader-wrap { overflow: hidden; }
 
@@ -163,6 +203,7 @@
     <a href="/metadata/{{ slug }}" class="btn">Edit</a>
     <button class="btn" onclick="showCite()">Cite</button>
     <a href="/export/csv/{{ slug }}" class="btn">CSV</a>
+    <button class="btn" id="notes-toggle-btn" onclick="toggleNotesPanel()" title="Toggle review notes panel">Notes ◀</button>
     <button class="btn" id="hl-toggle-btn" onclick="toggleHlPanel()" title="Toggle highlights panel">Highlights ◀</button>
   </nav>
 </header>
@@ -210,6 +251,30 @@
     <h2>Highlights</h2>
     <button class="btn" style="font-size:0.8rem;margin-bottom:0.5rem" onclick="copyAllHighlights(this)">Copy all as Markdown</button>
     <div id="hl-list"></div>
+  </div>
+
+  <!-- Right panel: structured review notes (collapsed by default, toggle in topbar) -->
+  <div id="notes-panel" class="collapsed">
+    <h2>Review notes</h2>
+    <div class="notes-actions">
+      <button class="btn" onclick="copyReviewMd(this)">Copy as Markdown</button>
+      <a class="btn" href="/export/review/{{ slug }}.md">Export .md</a>
+    </div>
+    <div id="notes-saved"></div>
+    {% for group_name, fields in review_groups %}
+    <details class="note-group"{% if loop.first %} open{% endif %}>
+      <summary>{{ group_name }}</summary>
+      <div class="note-fields">
+        {% for key, label, hint in fields %}
+        <div class="note-field">
+          <label for="note-{{ key }}">{{ label }}<span class="hint">{{ hint }}</span></label>
+          <textarea id="note-{{ key }}" data-key="{{ key }}"
+                    oninput="saveNote(this)" rows="3">{{ review[key] }}</textarea>
+        </div>
+        {% endfor %}
+      </div>
+    </details>
+    {% endfor %}
   </div>
 </div>
 
@@ -697,6 +762,45 @@ function toggleHlPanel() {
   const btn = document.getElementById('hl-toggle-btn');
   const collapsed = panel.classList.toggle('collapsed');
   btn.textContent = collapsed ? 'Highlights ◀' : 'Highlights ▶';
+}
+
+// ── Review notes panel ────────────────────────────────────────────────────────
+function toggleNotesPanel() {
+  const panel = document.getElementById('notes-panel');
+  const btn = document.getElementById('notes-toggle-btn');
+  const collapsed = panel.classList.toggle('collapsed');
+  btn.textContent = collapsed ? 'Notes ◀' : 'Notes ▶';
+}
+
+// Debounced field-level autosave. PATCH only the field that changed.
+const noteSaveTimers = {};
+function saveNote(el) {
+  const key = el.dataset.key;
+  const value = el.value;
+  const status = document.getElementById('notes-saved');
+  status.textContent = 'Saving…';
+  clearTimeout(noteSaveTimers[key]);
+  noteSaveTimers[key] = setTimeout(async () => {
+    try {
+      await fetch(`/api/review/${SLUG}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ [key]: value }),
+      });
+      const t = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      status.textContent = 'Saved ' + t;
+    } catch (e) {
+      status.textContent = 'Save failed — retrying on next edit';
+    }
+  }, 500);
+}
+
+async function copyReviewMd(btn) {
+  const res = await fetch(`/api/review/${SLUG}/markdown`);
+  const d = await res.json();
+  navigator.clipboard.writeText(d.markdown).then(() => {
+    if (btn) { const o = btn.textContent; btn.textContent = 'Copied!'; setTimeout(() => btn.textContent = o, 1200); }
+  });
 }
 
 // ── Utilities ─────────────────────────────────────────────────────────────────

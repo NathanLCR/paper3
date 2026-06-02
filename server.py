@@ -70,6 +70,57 @@ def _load_prompts() -> list[dict]:
         return []
 
 
+# ---------------------------------------------------------------------------
+# Structured literature-review notes
+# ---------------------------------------------------------------------------
+# These grouped fields mirror Nathan's literature-review template. One schema
+# drives three things: the reader's notes side-panel, the per-paper Markdown
+# export (the filled-in template), and the cross-paper review matrix columns.
+# (key, label, placeholder/help)
+REVIEW_GROUPS = [
+    ("Summary", [
+        ("problem", "Problem", "What gap or failure does this paper address?"),
+        ("research_question", "Research Question", "What are they actually trying to answer?"),
+        ("method", "Method", "How did they do it? Be specific — architecture, pipeline, prompts."),
+        ("dataset", "Dataset", "Name · size · language(s) · domain · publicly available? (Yes/No/Partial)"),
+        ("models_used", "Models Used", "List all LLMs, retrievers, embedders involved."),
+        ("metrics", "Metrics", "What did they measure and how?"),
+        ("main_findings", "Main Findings", "What actually came out of this? Be blunt."),
+        ("limitations", "Limitations", "What did they admit? What did they miss?"),
+    ]),
+    ("Critical Notes (Nathan's Analysis)", [
+        ("relevance", "Relevance to My Dissertation", "How does this connect to my research question?"),
+        ("gaps", "Gaps / What This Leaves Open", "What does this fail to resolve that I could address?"),
+        ("disagreements", "Disagreements / Weak Points", "Where is the evidence thin or the claims overreached?"),
+        ("quotes", "Quotes / Passages to Cite", "> exact quote — page/section"),
+    ]),
+    ("Use in My Dissertation", [
+        ("cite_where", "Where I can cite this", "Introduction / Literature Review / Methodology / Evaluation / Limitations"),
+        ("cite_how", "How I should use it", "Support / contrast / critique / background / methodology reference"),
+        ("takeaway", "One-sentence takeaway", "The single sentence this paper contributes to my dissertation."),
+    ]),
+    ("Connections", [
+        ("connections", "Connections", "Links to other papers / themes: [[Paper Name]]"),
+    ]),
+]
+
+# Flat lookups derived from the grouped schema
+REVIEW_FIELDS = [(k, label) for _, fields in REVIEW_GROUPS for k, label, _ in fields]
+REVIEW_KEYS = [k for k, _ in REVIEW_FIELDS]
+REVIEW_LABELS = dict(REVIEW_FIELDS)
+
+# The subset of review fields shown as columns in the cross-paper matrix
+# (the full set lives in the per-paper Markdown export).
+MATRIX_COLS = ["problem", "method", "dataset", "main_findings",
+               "limitations", "relevance", "takeaway"]
+
+
+def _review_dict(meta: dict) -> dict:
+    """Return the review notes for a paper with every field present."""
+    r = meta.get("review") or {}
+    return {k: (r.get(k) or "") for k in REVIEW_KEYS}
+
+
 def _all_papers() -> list[dict]:
     papers = []
     for meta_path in sorted(LIBRARY.glob("*/metadata.json")):
@@ -235,6 +286,8 @@ def reader(slug: str):
         slug=slug,
         highlights=highlights["highlights"],
         prompts=prompts,
+        review=_review_dict(meta),
+        review_groups=REVIEW_GROUPS,
     )
 
 
@@ -397,6 +450,86 @@ def delete_highlight(slug: str, hl_id: str):
     hl_store["highlights"] = [h for h in hl_list if h["id"] != hl_id]
     _save_highlights(slug, hl_store)
     return "", 204
+
+
+# ---------------------------------------------------------------------------
+# Review notes API
+# ---------------------------------------------------------------------------
+
+@app.route("/api/review/<slug>", methods=["GET"])
+def get_review(slug: str):
+    meta = _load_meta(slug)
+    return jsonify(_review_dict(meta))
+
+
+@app.route("/api/review/<slug>", methods=["PATCH"])
+def update_review(slug: str):
+    """Merge the posted {field: value} pairs into the paper's review notes.
+
+    Used by the reader's notes panel for debounced field-level autosave.
+    """
+    meta = _load_meta(slug)
+    body = request.get_json() or {}
+    review = meta.get("review") or {}
+    for key, value in body.items():
+        if key in REVIEW_KEYS:
+            review[key] = value if value is None else str(value)
+    meta["review"] = review
+    _save_meta(slug, meta)
+    return jsonify(_review_dict(meta))
+
+
+# ---------------------------------------------------------------------------
+# Per-paper review template export (filled-in Markdown)
+# ---------------------------------------------------------------------------
+
+def _review_markdown(meta: dict) -> str:
+    """Render a paper's review notes as the filled-in literature-review template."""
+    r = _review_dict(meta)
+    authors = "; ".join(meta.get("authors") or [])
+    doi = meta.get("doi") or meta.get("source_url") or ""
+    L = [
+        f"# {meta.get('title') or '(untitled)'}",
+        "",
+        "## Bibliographic Info",
+        f"- **Authors:** {authors}",
+        f"- **Year:** {meta.get('year') or ''}",
+        f"- **Venue/Journal:** {meta.get('venue') or ''}",
+        f"- **DOI/URL:** {doi}",
+        "",
+        "---",
+        "",
+    ]
+    # Summary fields are flat ## sections (matching the template).
+    for key, label, _ in dict(REVIEW_GROUPS)["Summary"]:
+        L += [f"## {label}", r[key], ""]
+
+    # Analytical groups: a ## group heading with ### sub-fields, divider above.
+    for group_name in ("Critical Notes (Nathan's Analysis)", "Use in My Dissertation"):
+        L += ["---", "", f"## {group_name}", ""]
+        for key, label, _ in dict(REVIEW_GROUPS)[group_name]:
+            L += [f"### {label}", r[key], ""]
+
+    # Connections sits directly under "Use in My Dissertation" (no divider).
+    for key, label, _ in dict(REVIEW_GROUPS)["Connections"]:
+        L += [f"## {label}", r[key], ""]
+
+    return "\n".join(L).rstrip() + "\n"
+
+
+@app.route("/export/review/<slug>.md")
+def export_review_md(slug: str):
+    meta = _load_meta(slug)
+    out = EXPORTS / f"{slug}_review.md"
+    out.write_text(_review_markdown(meta), encoding="utf-8")
+    return send_from_directory(str(EXPORTS), out.name, as_attachment=True)
+
+
+@app.route("/api/review/<slug>/markdown")
+def review_md_text(slug: str):
+    """Return the filled template as text for clipboard copy."""
+    meta = _load_meta(slug)
+    return jsonify({"markdown": _review_markdown(meta)})
 
 
 # ---------------------------------------------------------------------------
@@ -589,12 +722,8 @@ def _meta_to_csv_row(meta: dict) -> dict:
 # Review matrix
 # ---------------------------------------------------------------------------
 
-MATRIX_FIELDS = [
-    ("key_contributions", "Key contributions"),
-    ("method_summary", "Method"),
-    ("datasets_used", "Datasets"),
-    ("main_results", "Main results"),
-]
+# Cross-paper matrix columns, drawn from the structured review notes.
+MATRIX_FIELDS = [(key, REVIEW_LABELS[key]) for key in MATRIX_COLS]
 
 
 def _matrix_rows(slugs: list[str] | None = None) -> list[dict]:
@@ -606,13 +735,14 @@ def _matrix_rows(slugs: list[str] | None = None) -> list[dict]:
     rows = []
     for meta in papers:
         sc = meta.get("summary_card") or {}
+        review = _review_dict(meta)
         rows.append({
             "slug": meta["_slug"],
             "title": meta.get("title") or "(untitled)",
             "authors": meta.get("authors") or [],
             "year": meta.get("year"),
             "relevance_score": sc.get("relevance_score"),
-            "fields": {key: (sc.get(key) or "") for key, _ in MATRIX_FIELDS},
+            "fields": {key: review[key] for key, _ in MATRIX_FIELDS},
         })
     return rows
 
