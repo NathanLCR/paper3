@@ -176,6 +176,12 @@
     }
     #notes-saved { font-size: 0.72rem; color: var(--muted); min-height: 1em; }
 
+    /* ── Collapsible sections sidebar ── */
+    #sidebar { transition: width 0.2s, min-width 0.2s, padding 0.2s; }
+    #sidebar.collapsed {
+      width: 0; min-width: 0; padding-left: 0; padding-right: 0; overflow: hidden;
+    }
+
     /* ── Reader wrap override for PDF layout ── */
     .reader-wrap { overflow: hidden; }
 
@@ -200,6 +206,7 @@
     / {{ meta.title[:70] }}{% if meta.title|length > 70 %}…{% endif %}
   </span>
   <nav style="flex-shrink:0">
+    <button class="btn" id="sec-toggle-btn" onclick="toggleSidebar()" title="Toggle sections sidebar">◀ Sections</button>
     <a href="/metadata/{{ slug }}" class="btn">Edit</a>
     <button class="btn" onclick="showCite()">Cite</button>
     <a href="/export/csv/{{ slug }}" class="btn">CSV</a>
@@ -755,6 +762,14 @@ async function showCite() {
 }
 function closeCite() { document.getElementById('cite-modal').classList.add('hidden'); }
 function copyEl(id) { navigator.clipboard.writeText(document.getElementById(id).textContent); }
+
+// ── Sections sidebar toggle ───────────────────────────────────────────────────
+function toggleSidebar() {
+  const sb = document.getElementById('sidebar');
+  const btn = document.getElementById('sec-toggle-btn');
+  const collapsed = sb.classList.toggle('collapsed');
+  btn.textContent = collapsed ? 'Sections ▶' : '◀ Sections';
+}
 
 // ── Highlights panel toggle ───────────────────────────────────────────────────
 function toggleHlPanel() {
